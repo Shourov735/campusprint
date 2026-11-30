@@ -1,0 +1,55 @@
+{
+  "users": [],
+  "printOptions": [
+    {
+      "id": "opt-a4-bw",
+      "code": "A4_BW",
+      "name": "A4 Black & White",
+      "category": "COLOR",
+      "pricingUnit": "PER_PAGE",
+      "unitPrice": 2,
+      "available": true,
+      "description": "Standard 80gsm A4 monochrome laser print",
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-11-01T09:00:00.000Z"
+    },
+    {
+      "id": "opt-a4-color",
+      "code": "A4_COLOR",
+      "name": "A4 Full Color",
+      "category": "COLOR",
+      "pricingUnit": "PER_PAGE",
+      "unitPrice": 8,
+      "available": true,
+      "description": "High-resolution A4 color print",
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-11-01T09:00:00.000Z"
+    },
+    {
+      "id": "opt-double-sided",
+      "code": "DUPLEX",
+      "name": "Double-Sided Printing",
+      "category": "SIDES",
+      "pricingUnit": "PER_PAGE",
+      "unitPrice": 0.5,
+      "available": true,
+      "description": "Duplex alignment handling per page",
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-11-01T09:00:00.000Z"
+    },
+    {
+      "id": "opt-spiral-bind",
+      "code": "SPIRAL_BIND",
+      "name": "Spiral Binding",
+      "category": "BINDING",
+      "pricingUnit": "FLAT",
+      "unitPrice": 35,
+      "available": true,
+      "description": "Plastic coil binding with clear front cover (per copy)",
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-11-01T09:00:00.000Z"
+    }
+  ],
+  "orders": [],
+  "payments": []
+}

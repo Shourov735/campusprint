@@ -9,27 +9,27 @@ interface TransitionRule {
 }
 
 /**
- * Authorized PrintOrder status workflow (Proposal Section 5):
+ * Authorized PrintOrder status workflow with simple USER / ADMIN roles:
  * Draft -> Submitted -> Awaiting payment -> Paid (via verified payment endpoint)
  * -> Printing -> Ready -> Collected
- * Staff/Admin may reject Submitted orders with a reason.
- * Students may cancel Draft, Submitted, or Awaiting payment orders before payment.
+ * ADMIN may approve, reject (with reason), print, mark ready, and mark collected.
+ * USER may submit drafts and cancel unpaid orders.
  */
 const TRANSITION_RULES: TransitionRule[] = [
-  { from: "DRAFT", to: "SUBMITTED", allowedRoles: ["STUDENT"] },
-  { from: "DRAFT", to: "CANCELLED", allowedRoles: ["STUDENT"] },
-  { from: "SUBMITTED", to: "CANCELLED", allowedRoles: ["STUDENT"] },
-  { from: "AWAITING_PAYMENT", to: "CANCELLED", allowedRoles: ["STUDENT"] },
-  { from: "SUBMITTED", to: "AWAITING_PAYMENT", allowedRoles: ["STAFF", "ADMIN"] },
+  { from: "DRAFT", to: "SUBMITTED", allowedRoles: ["USER", "ADMIN"] },
+  { from: "DRAFT", to: "CANCELLED", allowedRoles: ["USER", "ADMIN"] },
+  { from: "SUBMITTED", to: "CANCELLED", allowedRoles: ["USER", "ADMIN"] },
+  { from: "AWAITING_PAYMENT", to: "CANCELLED", allowedRoles: ["USER", "ADMIN"] },
+  { from: "SUBMITTED", to: "AWAITING_PAYMENT", allowedRoles: ["ADMIN"] },
   {
     from: "SUBMITTED",
     to: "REJECTED",
-    allowedRoles: ["STAFF", "ADMIN"],
+    allowedRoles: ["ADMIN"],
     requiresRejectionReason: true
   },
-  { from: "PAID", to: "PRINTING", allowedRoles: ["STAFF", "ADMIN"] },
-  { from: "PRINTING", to: "READY", allowedRoles: ["STAFF", "ADMIN"] },
-  { from: "READY", to: "COLLECTED", allowedRoles: ["STAFF", "ADMIN"] }
+  { from: "PAID", to: "PRINTING", allowedRoles: ["ADMIN"] },
+  { from: "PRINTING", to: "READY", allowedRoles: ["ADMIN"] },
+  { from: "READY", to: "COLLECTED", allowedRoles: ["ADMIN"] }
 ];
 
 export function validateStatusTransition(

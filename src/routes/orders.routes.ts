@@ -1,9 +1,9 @@
 import { Router } from "express";
+import type { JsonServerClient } from "../db/jsonServerClient";
 import { authenticate, requireRoles } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
 import { calculateOrderQuote } from "../services/pricing.service";
 import { validateStatusTransition } from "../services/workflow.service";
-import type { MemoryStore } from "../store/memoryStore";
 import type { PaymentRecord, PrintOrder } from "../types/domain";
 import {
   createOrderSchema,
@@ -14,20 +14,20 @@ import {
   updateOrderStatusSchema
 } from "../validators/order.schema";
 
-export function createOrdersRouter(store: MemoryStore): Router {
+export function createOrdersRouter(db: JsonServerClient): Router {
   const router = Router();
 
-  // All order routes require authentication
+  // All order endpoints require a valid JWT token
   router.use(authenticate);
 
-  // POST /api/orders — Create a new draft PrintOrder (Student only)
-  router.post("/", requireRoles("STUDENT"), (req, res, next) => {
+  // POST /api/orders — Create a new draft PrintOrder (all logged-in users)
+  router.post("/", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
       const input = createOrderSchema.parse(req.body);
       const user = req.user!;
 
-      const quote = calculateOrderQuote(
-        store,
+      const quote = await calculateOrderQuote(
+        db,
         input.optionIds,
         input.document.pageCount,
         input.copies
@@ -35,10 +35,10 @@ export function createOrdersRouter(store: MemoryStore): Router {
 
       const now = new Date().toISOString();
       const order: PrintOrder = {
-        id: store.generateId("ord"),
+        id: db.generateId("ord"),
         studentId: user.id,
         document: {
-          id: store.generateId("doc"),
+          id: db.generateId("doc"),
           fileName: input.document.fileName,
           mimeType: input.document.mimeType,
           pageCount: input.document.pageCount,
@@ -53,23 +53,23 @@ export function createOrdersRouter(store: MemoryStore): Router {
         updatedAt: now
       };
 
-      store.orders.set(order.id, order);
-      res.status(201).json({ data: order });
+      const saved = await db.create<PrintOrder>("orders", order);
+      res.status(201).json({ data: saved });
     } catch (err) {
       next(err);
     }
   });
 
   // GET /api/orders — List orders with filtering, sorting, and pagination
-  // Students see only their own orders ("My Orders"); Staff/Admin see all shop orders ("Staff Orders").
-  router.get("/", requireRoles("STUDENT", "STAFF", "ADMIN"), (req, res, next) => {
+  // Regular USER sees only their own orders; ADMIN sees all orders.
+  router.get("/", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
       const query = listOrdersQuerySchema.parse(req.query);
       const user = req.user!;
 
-      let items = Array.from(store.orders.values());
+      let items = await db.getAll<PrintOrder>("orders");
 
-      if (user.role === "STUDENT") {
+      if (user.role === "USER") {
         items = items.filter((order) => order.studentId === user.id);
       }
       if (query.status) {
@@ -112,17 +112,17 @@ export function createOrdersRouter(store: MemoryStore): Router {
     }
   });
 
-  // GET /api/orders/:id — Get order details and quote (enforces student ownership boundary)
-  router.get("/:id", requireRoles("STUDENT", "STAFF", "ADMIN"), (req, res, next) => {
+  // GET /api/orders/:id — Get order details and quote (USER owns order; ADMIN can view all)
+  router.get("/:id", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
-      const order = store.orders.get(req.params.id);
+      const order = await db.getById<PrintOrder>("orders", req.params.id);
       if (!order) {
         throw new AppError(404, "ORDER_NOT_FOUND", "Print order not found.");
       }
 
       const user = req.user!;
-      if (user.role === "STUDENT" && order.studentId !== user.id) {
-        throw new AppError(403, "FORBIDDEN", "Students can only view their own orders.");
+      if (user.role === "USER" && order.studentId !== user.id) {
+        throw new AppError(403, "FORBIDDEN", "Users can only view their own orders.");
       }
 
       res.status(200).json({ data: order });
@@ -131,17 +131,17 @@ export function createOrdersRouter(store: MemoryStore): Router {
     }
   });
 
-  // PUT /api/orders/:id — Full replacement of a DRAFT order (Owner Student only)
-  router.put("/:id", requireRoles("STUDENT"), (req, res, next) => {
+  // PUT /api/orders/:id — Full replacement of a DRAFT order (Owner USER or ADMIN)
+  router.put("/:id", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.orders.get(req.params.id);
+      const existing = await db.getById<PrintOrder>("orders", req.params.id);
       if (!existing) {
         throw new AppError(404, "ORDER_NOT_FOUND", "Print order not found.");
       }
 
       const user = req.user!;
-      if (existing.studentId !== user.id) {
-        throw new AppError(403, "FORBIDDEN", "Students can only replace their own draft orders.");
+      if (user.role === "USER" && existing.studentId !== user.id) {
+        throw new AppError(403, "FORBIDDEN", "Users can only replace their own draft orders.");
       }
       if (existing.status !== "DRAFT") {
         throw new AppError(
@@ -152,8 +152,8 @@ export function createOrdersRouter(store: MemoryStore): Router {
       }
 
       const input = replaceOrderSchema.parse(req.body);
-      const quote = calculateOrderQuote(
-        store,
+      const quote = await calculateOrderQuote(
+        db,
         input.optionIds,
         input.document.pageCount,
         input.copies
@@ -175,24 +175,24 @@ export function createOrdersRouter(store: MemoryStore): Router {
         updatedAt: new Date().toISOString()
       };
 
-      store.orders.set(updated.id, updated);
-      res.status(200).json({ data: updated });
+      const saved = await db.replace<PrintOrder>("orders", existing.id, updated);
+      res.status(200).json({ data: saved });
     } catch (err) {
       next(err);
     }
   });
 
-  // PATCH /api/orders/:id — Partial edit of a DRAFT order (Owner Student only)
-  router.patch("/:id", requireRoles("STUDENT"), (req, res, next) => {
+  // PATCH /api/orders/:id — Partial edit of a DRAFT order (Owner USER or ADMIN)
+  router.patch("/:id", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.orders.get(req.params.id);
+      const existing = await db.getById<PrintOrder>("orders", req.params.id);
       if (!existing) {
         throw new AppError(404, "ORDER_NOT_FOUND", "Print order not found.");
       }
 
       const user = req.user!;
-      if (existing.studentId !== user.id) {
-        throw new AppError(403, "FORBIDDEN", "Students can only edit their own draft orders.");
+      if (user.role === "USER" && existing.studentId !== user.id) {
+        throw new AppError(403, "FORBIDDEN", "Users can only edit their own draft orders.");
       }
       if (existing.status !== "DRAFT") {
         throw new AppError(
@@ -210,7 +210,12 @@ export function createOrdersRouter(store: MemoryStore): Router {
       const mergedCopies = input.copies ?? existing.copies;
       const optionIds = input.optionIds ?? existing.options.map((opt) => opt.printOptionId);
 
-      const quote = calculateOrderQuote(store, optionIds, mergedDocument.pageCount, mergedCopies);
+      const quote = await calculateOrderQuote(
+        db,
+        optionIds,
+        mergedDocument.pageCount,
+        mergedCopies
+      );
 
       const updated: PrintOrder = {
         ...existing,
@@ -222,24 +227,24 @@ export function createOrdersRouter(store: MemoryStore): Router {
         updatedAt: new Date().toISOString()
       };
 
-      store.orders.set(updated.id, updated);
-      res.status(200).json({ data: updated });
+      const saved = await db.replace<PrintOrder>("orders", existing.id, updated);
+      res.status(200).json({ data: saved });
     } catch (err) {
       next(err);
     }
   });
 
-  // PATCH /api/orders/:id/status — Authorized PrintOrder lifecycle state transition
-  router.patch("/:id/status", requireRoles("STUDENT", "STAFF", "ADMIN"), (req, res, next) => {
+  // PATCH /api/orders/:id/status — Role-authorized PrintOrder status transition
+  router.patch("/:id/status", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.orders.get(req.params.id);
+      const existing = await db.getById<PrintOrder>("orders", req.params.id);
       if (!existing) {
         throw new AppError(404, "ORDER_NOT_FOUND", "Print order not found.");
       }
 
       const user = req.user!;
-      if (user.role === "STUDENT" && existing.studentId !== user.id) {
-        throw new AppError(403, "FORBIDDEN", "Students can only update their own orders.");
+      if (user.role === "USER" && existing.studentId !== user.id) {
+        throw new AppError(403, "FORBIDDEN", "Users can only update their own orders.");
       }
 
       const input = updateOrderStatusSchema.parse(req.body);
@@ -252,38 +257,42 @@ export function createOrdersRouter(store: MemoryStore): Router {
           ? { rejectionReason: input.rejectionReason }
           : {}),
         ...(input.status === "READY" && !existing.collectionCode
-          ? { collectionCode: store.generateCollectionCode() }
+          ? { collectionCode: db.generateCollectionCode() }
           : {}),
         updatedAt: new Date().toISOString()
       };
 
-      store.orders.set(updated.id, updated);
-      res.status(200).json({ data: updated });
+      const saved = await db.replace<PrintOrder>("orders", existing.id, updated);
+      res.status(200).json({ data: saved });
     } catch (err) {
       next(err);
     }
   });
 
   // POST /api/orders/:id/pay — Idempotent sandbox payment verification (AWAITING_PAYMENT -> PAID)
-  router.post("/:id/pay", requireRoles("STUDENT"), (req, res, next) => {
+  router.post("/:id/pay", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.orders.get(req.params.id);
+      const existing = await db.getById<PrintOrder>("orders", req.params.id);
       if (!existing) {
         throw new AppError(404, "ORDER_NOT_FOUND", "Print order not found.");
       }
 
       const user = req.user!;
-      if (existing.studentId !== user.id) {
-        throw new AppError(403, "FORBIDDEN", "Students can only pay for their own orders.");
+      if (user.role === "USER" && existing.studentId !== user.id) {
+        throw new AppError(403, "FORBIDDEN", "Users can only pay for their own orders.");
       }
 
       const input = payOrderSchema.parse(req.body);
       const idempotencyKey =
         req.header("idempotency-key")?.trim() || `${existing.id}:${input.transactionId}`;
 
-      // Idempotent replay handling for duplicate callbacks / retries
-      const existingPayment = store.paymentsByKey.get(idempotencyKey);
-      if (existingPayment && existingPayment.orderId === existing.id) {
+      // Idempotent replay handling via JSON Server payments collection
+      const allPayments = await db.getAll<PaymentRecord>("payments");
+      const existingPayment = allPayments.find(
+        (payment) => payment.idempotencyKey === idempotencyKey && payment.orderId === existing.id
+      );
+
+      if (existingPayment) {
         res.status(200).json({
           data: existing,
           payment: existingPayment,
@@ -310,7 +319,7 @@ export function createOrdersRouter(store: MemoryStore): Router {
 
       const now = new Date().toISOString();
       const payment: PaymentRecord = {
-        id: store.generateId("pay"),
+        id: db.generateId("pay"),
         orderId: existing.id,
         provider: input.provider,
         transactionId: input.transactionId,
@@ -320,19 +329,20 @@ export function createOrdersRouter(store: MemoryStore): Router {
         verifiedAt: now
       };
 
+      const savedPayment = await db.create<PaymentRecord>("payments", payment);
+
       const updated: PrintOrder = {
         ...existing,
         status: "PAID",
-        payment,
+        payment: savedPayment,
         updatedAt: now
       };
 
-      store.paymentsByKey.set(idempotencyKey, payment);
-      store.orders.set(updated.id, updated);
+      const savedOrder = await db.replace<PrintOrder>("orders", existing.id, updated);
 
       res.status(200).json({
-        data: updated,
-        payment,
+        data: savedOrder,
+        payment: savedPayment,
         idempotent: false
       });
     } catch (err) {
@@ -340,17 +350,17 @@ export function createOrdersRouter(store: MemoryStore): Router {
     }
   });
 
-  // DELETE /api/orders/:id — Delete a DRAFT order (Owner Student only)
-  router.delete("/:id", requireRoles("STUDENT"), (req, res, next) => {
+  // DELETE /api/orders/:id — Delete a DRAFT order (Owner USER or ADMIN)
+  router.delete("/:id", requireRoles("USER", "ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.orders.get(req.params.id);
+      const existing = await db.getById<PrintOrder>("orders", req.params.id);
       if (!existing) {
         throw new AppError(404, "ORDER_NOT_FOUND", "Print order not found.");
       }
 
       const user = req.user!;
-      if (existing.studentId !== user.id) {
-        throw new AppError(403, "FORBIDDEN", "Students can only delete their own draft orders.");
+      if (user.role === "USER" && existing.studentId !== user.id) {
+        throw new AppError(403, "FORBIDDEN", "Users can only delete their own draft orders.");
       }
       if (existing.status !== "DRAFT") {
         throw new AppError(
@@ -360,7 +370,7 @@ export function createOrdersRouter(store: MemoryStore): Router {
         );
       }
 
-      store.orders.delete(existing.id);
+      await db.delete("orders", existing.id);
       res.status(204).send();
     } catch (err) {
       next(err);

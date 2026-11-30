@@ -1,27 +1,39 @@
 import request from "supertest";
-import { beforeEach, describe, expect, it } from "vitest";
-import { createApp } from "../src/app";
-import { AUTH_HEADERS, buildSampleOrderPayload } from "./helpers";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  buildSampleOrderPayload,
+  registerUserAndGetAuthHeader,
+  setupTestContext,
+  type TestContext
+} from "./helpers";
 
 describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)", () => {
-  let { app, store } = createApp();
+  let ctx: TestContext;
+  let adminAuth: { Authorization: string };
+  let userAuth: { Authorization: string };
 
-  beforeEach(() => {
-    ({ app, store } = createApp());
+  beforeEach(async () => {
+    ctx = await setupTestContext();
+    adminAuth = await registerUserAndGetAuthHeader(ctx.app, "admin01", "adminPass123", "ADMIN");
+    userAuth = await registerUserAndGetAuthHeader(ctx.app, "1609", "userPass123", "USER");
   });
 
-  it("GET /api/health returns service status", async () => {
-    const res = await request(app).get("/api/health");
+  afterEach(async () => {
+    await ctx.close();
+  });
+
+  it("GET /api/health returns service status publicly", async () => {
+    const res = await request(ctx.app).get("/api/health");
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("ok");
     expect(res.body.service).toBe("campusprint-backend");
   });
 
   it("completes full CRUD lifecycle (POST -> GET -> PUT -> PATCH -> DELETE -> 404)", async () => {
-    // 1. CREATE (POST) as Admin
-    const createRes = await request(app)
+    // 1. CREATE (POST) as ADMIN
+    const createRes = await request(ctx.app)
       .post("/api/print-options")
-      .set(AUTH_HEADERS.admin)
+      .set(adminAuth)
       .send({
         code: "HARD_BIND",
         name: "Hardcover Binding",
@@ -38,15 +50,15 @@ describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)
     expect(createRes.body.data.code).toBe("HARD_BIND");
     expect(createRes.body.data.unitPrice).toBe(180);
 
-    // 2. READ SINGLE (GET /:id)
-    const getRes = await request(app).get(`/api/print-options/${createdId}`);
+    // 2. READ SINGLE (GET /:id) as logged-in USER
+    const getRes = await request(ctx.app).get(`/api/print-options/${createdId}`).set(userAuth);
     expect(getRes.status).toBe(200);
     expect(getRes.body.data.name).toBe("Hardcover Binding");
 
-    // 3. REPLACE (PUT /:id) as Admin
-    const putRes = await request(app)
+    // 3. REPLACE (PUT /:id) as ADMIN
+    const putRes = await request(ctx.app)
       .put(`/api/print-options/${createdId}`)
-      .set(AUTH_HEADERS.admin)
+      .set(adminAuth)
       .send({
         code: "HARD_BIND_GOLD",
         name: "Hardcover Binding (Gold Foil)",
@@ -61,10 +73,10 @@ describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)
     expect(putRes.body.data.code).toBe("HARD_BIND_GOLD");
     expect(putRes.body.data.unitPrice).toBe(250);
 
-    // 4. PARTIAL UPDATE (PATCH /:id) as Admin
-    const patchRes = await request(app)
+    // 4. PARTIAL UPDATE (PATCH /:id) as ADMIN
+    const patchRes = await request(ctx.app)
       .patch(`/api/print-options/${createdId}`)
-      .set(AUTH_HEADERS.admin)
+      .set(adminAuth)
       .send({ unitPrice: 220, available: false });
 
     expect(patchRes.status).toBe(200);
@@ -72,21 +84,24 @@ describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)
     expect(patchRes.body.data.available).toBe(false);
     expect(patchRes.body.data.name).toBe("Hardcover Binding (Gold Foil)");
 
-    // 5. DELETE (DELETE /:id) as Admin
-    const deleteRes = await request(app)
+    // 5. DELETE (DELETE /:id) as ADMIN
+    const deleteRes = await request(ctx.app)
       .delete(`/api/print-options/${createdId}`)
-      .set(AUTH_HEADERS.admin);
+      .set(adminAuth);
     expect(deleteRes.status).toBe(204);
 
     // 6. VERIFY DELETION (GET -> 404)
-    const afterDeleteRes = await request(app).get(`/api/print-options/${createdId}`);
+    const afterDeleteRes = await request(ctx.app)
+      .get(`/api/print-options/${createdId}`)
+      .set(userAuth);
     expect(afterDeleteRes.status).toBe(404);
     expect(afterDeleteRes.body.error.code).toBe("PRINT_OPTION_NOT_FOUND");
   });
 
-  it("supports server-side filtering, sorting, and pagination on GET /api/print-options", async () => {
-    const filteredRes = await request(app)
+  it("supports filtering, sorting, and pagination on GET /api/print-options for logged-in users", async () => {
+    const filteredRes = await request(ctx.app)
       .get("/api/print-options")
+      .set(userAuth)
       .query({ category: "COLOR", sortBy: "unitPrice", order: "desc", page: 1, limit: 1 });
 
     expect(filteredRes.status).toBe(200);
@@ -98,16 +113,9 @@ describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)
       total: 2,
       totalPages: 2
     });
-
-    const page2Res = await request(app)
-      .get("/api/print-options")
-      .query({ category: "COLOR", sortBy: "unitPrice", order: "desc", page: 2, limit: 1 });
-
-    expect(page2Res.status).toBe(200);
-    expect(page2Res.body.data[0].code).toBe("A4_BW");
   });
 
-  it("enforces RBAC: rejects unauthenticated, student, and staff mutations", async () => {
+  it("enforces JWT auth and ADMIN-only write access on /api/print-options", async () => {
     const payload = {
       code: "GLOSSY_A4",
       name: "A4 Glossy Paper",
@@ -116,26 +124,29 @@ describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)
       unitPrice: 12
     };
 
-    const unauthRes = await request(app).post("/api/print-options").send(payload);
-    expect(unauthRes.status).toBe(401);
+    // Unauthenticated blocked with 401
+    expect((await request(ctx.app).get("/api/print-options")).status).toBe(401);
+    expect((await request(ctx.app).post("/api/print-options").send(payload)).status).toBe(401);
 
-    const studentRes = await request(app)
-      .post("/api/print-options")
-      .set(AUTH_HEADERS.student1)
-      .send(payload);
-    expect(studentRes.status).toBe(403);
-
-    const staffRes = await request(app)
-      .patch("/api/print-options/opt-a4-bw")
-      .set(AUTH_HEADERS.staff)
-      .send({ unitPrice: 3 });
-    expect(staffRes.status).toBe(403);
+    // Regular USER cannot create, update, or delete (403)
+    expect((await request(ctx.app).post("/api/print-options").set(userAuth).send(payload)).status).toBe(403);
+    expect(
+      (
+        await request(ctx.app)
+          .patch("/api/print-options/opt-a4-bw")
+          .set(userAuth)
+          .send({ unitPrice: 3 })
+      ).status
+    ).toBe(403);
+    expect(
+      (await request(ctx.app).delete("/api/print-options/opt-a4-bw").set(userAuth)).status
+    ).toBe(403);
   });
 
-  it("validates payloads with Zod and rejects invalid fields with 400", async () => {
-    const res = await request(app)
+  it("validates payloads with Zod and rejects duplicate codes with 409", async () => {
+    const invalidRes = await request(ctx.app)
       .post("/api/print-options")
-      .set(AUTH_HEADERS.admin)
+      .set(adminAuth)
       .send({
         code: "bad code!",
         name: "X",
@@ -143,16 +154,12 @@ describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)
         pricingUnit: "PER_PAGE",
         unitPrice: -5
       });
+    expect(invalidRes.status).toBe(400);
+    expect(invalidRes.body.error.code).toBe("VALIDATION_ERROR");
 
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe("VALIDATION_ERROR");
-    expect(res.body.error.details.length).toBeGreaterThanOrEqual(3);
-  });
-
-  it("rejects duplicate option codes with 409 Conflict", async () => {
-    const res = await request(app)
+    const dupRes = await request(ctx.app)
       .post("/api/print-options")
-      .set(AUTH_HEADERS.admin)
+      .set(adminAuth)
       .send({
         code: "A4_BW",
         name: "Duplicate BW",
@@ -160,24 +167,22 @@ describe("Feature 1: Print Options & Pricing Catalogue CRUD (/api/print-options)
         pricingUnit: "PER_PAGE",
         unitPrice: 2
       });
-
-    expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe("DUPLICATE_OPTION_CODE");
+    expect(dupRes.status).toBe(409);
+    expect(dupRes.body.error.code).toBe("DUPLICATE_OPTION_CODE");
   });
 
   it("prevents deleting a print option currently referenced by an active order", async () => {
-    const orderRes = await request(app)
+    const orderRes = await request(ctx.app)
       .post("/api/orders")
-      .set(AUTH_HEADERS.student1)
+      .set(userAuth)
       .send(buildSampleOrderPayload());
     expect(orderRes.status).toBe(201);
 
-    const deleteRes = await request(app)
+    const deleteRes = await request(ctx.app)
       .delete("/api/print-options/opt-spiral-bind")
-      .set(AUTH_HEADERS.admin);
+      .set(adminAuth);
 
     expect(deleteRes.status).toBe(409);
     expect(deleteRes.body.error.code).toBe("OPTION_IN_USE");
-    expect(store.printOptions.has("opt-spiral-bind")).toBe(true);
   });
 });

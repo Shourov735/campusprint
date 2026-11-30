@@ -1,17 +1,22 @@
 import cors from "cors";
 import express, { type Express } from "express";
+import { JsonServerClient } from "./db/jsonServerClient";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
+import { createAuthRouter } from "./routes/auth.routes";
 import { createOrdersRouter } from "./routes/orders.routes";
 import { createPrintOptionsRouter } from "./routes/printOptions.routes";
-import { MemoryStore } from "./store/memoryStore";
+
+export interface CreateAppOptions {
+  dbUrl?: string;
+}
 
 export interface AppInstance {
   app: Express;
-  store: MemoryStore;
+  db: JsonServerClient;
 }
 
-export function createApp(existingStore?: MemoryStore): AppInstance {
-  const store = existingStore ?? new MemoryStore();
+export function createApp(options: CreateAppOptions = {}): AppInstance {
+  const db = new JsonServerClient(options.dbUrl);
   const app = express();
 
   app.use(cors());
@@ -21,15 +26,17 @@ export function createApp(existingStore?: MemoryStore): AppInstance {
     res.status(200).json({
       status: "ok",
       service: "campusprint-backend",
+      dbUrl: db.baseUrl,
       timestamp: new Date().toISOString()
     });
   });
 
-  app.use("/api/print-options", createPrintOptionsRouter(store));
-  app.use("/api/orders", createOrdersRouter(store));
+  app.use("/api/auth", createAuthRouter(db));
+  app.use("/api/print-options", createPrintOptionsRouter(db));
+  app.use("/api/orders", createOrdersRouter(db));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
 
-  return { app, store };
+  return { app, db };
 }

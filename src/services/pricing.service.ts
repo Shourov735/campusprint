@@ -1,6 +1,6 @@
+import type { JsonServerClient } from "../db/jsonServerClient";
 import { AppError } from "../middleware/errorHandler";
-import type { MemoryStore } from "../store/memoryStore";
-import type { OrderOptionSnapshot } from "../types/domain";
+import type { OrderOptionSnapshot, PrintOption } from "../types/domain";
 
 function roundCurrency(value: number): number {
   return Math.round(value * 100) / 100;
@@ -12,20 +12,20 @@ export interface CalculatedQuote {
 }
 
 /**
- * Resolves selected PrintOptions, verifies availability, and calculates
- * an immutable quote snapshot for a PrintOrder.
+ * Resolves selected PrintOptions from JSON Server, verifies availability,
+ * and calculates an immutable quote snapshot for a PrintOrder.
  */
-export function calculateOrderQuote(
-  store: MemoryStore,
+export async function calculateOrderQuote(
+  db: JsonServerClient,
   optionIds: string[],
   pageCount: number,
   copies: number
-): CalculatedQuote {
+): Promise<CalculatedQuote> {
   const snapshots: OrderOptionSnapshot[] = [];
   let total = 0;
 
   for (const optionId of optionIds) {
-    const option = store.printOptions.get(optionId);
+    const option = await db.getById<PrintOption>("printOptions", optionId);
     if (!option) {
       throw new AppError(400, "INVALID_PRINT_OPTION", `Print option '${optionId}' does not exist.`);
     }

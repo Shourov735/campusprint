@@ -1,9 +1,10 @@
 {
   "name": "campusprint-backend",
-  "version": "1.0.0",
-  "description": "CampusPrint — A Campus Printing and Binding Service backend API (Express, TypeScript, Zod) with Vitest + Supertest integration tests",
+  "version": "1.1.0",
+  "description": "CampusPrint — Campus Printing and Binding Service backend API (Express, TypeScript, Zod, JWT Auth, JSON Server DB) with Vitest + Supertest integration tests",
   "type": "module",
   "scripts": {
+    "db": "json-server --watch db.json --port 3001",
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
@@ -11,13 +12,18 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "express": "^4.21.2",
+    "json-server": "^0.17.4",
+    "jsonwebtoken": "^9.0.2",
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.10.7",
     "@types/supertest": "^6.0.2",
     "supertest": "^7.0.0",

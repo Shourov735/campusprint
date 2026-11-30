@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
-import { SEED_USERS } from "../store/memoryStore";
 import type { AuthUser, Role } from "../types/domain";
+import { verifyAccessToken } from "../utils/jwt";
 import { AppError } from "./errorHandler";
 
 declare global {
@@ -11,55 +11,40 @@ declare global {
   }
 }
 
-const VALID_ROLES: ReadonlySet<string> = new Set(["STUDENT", "STAFF", "ADMIN"]);
-
 /**
- * Lightweight role-based authentication middleware.
- * Accepts either:
- *   - `x-user-id` matching a known seed user (e.g. student-1609, staff-01, admin-01), OR
- *   - `x-user-id` + `x-user-role` (STUDENT | STAFF | ADMIN) for custom test actors.
- * Designed to be swapped cleanly with Passport.js / session auth in later milestones.
+ * Verifies a Bearer JWT token from the Authorization header
+ * and attaches `{ id, role }` to `req.user`.
  */
 export function authenticate(req: Request, _res: Response, next: NextFunction): void {
-  const userIdHeader = req.header("x-user-id")?.trim();
-  const roleHeader = req.header("x-user-role")?.trim().toUpperCase();
-
-  if (!userIdHeader) {
-    next(new AppError(401, "UNAUTHORIZED", "Authentication required. Provide x-user-id header."));
-    return;
-  }
-
-  const seeded = SEED_USERS[userIdHeader];
-  if (seeded) {
-    if (roleHeader && roleHeader !== seeded.role) {
-      next(new AppError(403, "ROLE_MISMATCH", "Provided role does not match user account."));
-      return;
-    }
-    req.user = seeded;
-    next();
-    return;
-  }
-
-  if (!roleHeader || !VALID_ROLES.has(roleHeader)) {
+  const authHeader = req.header("authorization");
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
     next(
       new AppError(
         401,
         "UNAUTHORIZED",
-        "Unknown user. Provide a valid x-user-role (STUDENT, STAFF, ADMIN) alongside x-user-id."
+        "Authentication required. Provide an Authorization: Bearer <token> header."
       )
     );
     return;
   }
 
-  req.user = {
-    id: userIdHeader,
-    name: userIdHeader,
-    email: `${userIdHeader}@campusprint.local`,
-    role: roleHeader as Role
-  };
-  next();
+  const token = authHeader.slice("Bearer ".length).trim();
+  if (!token) {
+    next(new AppError(401, "UNAUTHORIZED", "Bearer token is missing."));
+    return;
+  }
+
+  try {
+    req.user = verifyAccessToken(token);
+    next();
+  } catch {
+    next(new AppError(401, "INVALID_TOKEN", "Invalid or expired JWT token."));
+  }
 }
 
+/**
+ * Restricts route access to specific JWT roles (`USER` or `ADMIN`).
+ */
 export function requireRoles(...allowedRoles: Role[]) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     if (!req.user) {

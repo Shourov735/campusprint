@@ -1,4 +1,4 @@
-export type Role = "STUDENT" | "STAFF" | "ADMIN";
+export type Role = "USER" | "ADMIN";
 
 export type OptionCategory = "PAPER" | "COLOR" | "SIDES" | "BINDING";
 
@@ -15,12 +15,24 @@ export type OrderStatus =
   | "REJECTED"
   | "CANCELLED";
 
+export interface UserRecord {
+  id: string;
+  name?: string;
+  role: Role;
+  passwordHash: string;
+  createdAt: string;
+}
+
+export interface PublicUser {
+  id: string;
+  name?: string;
+  role: Role;
+  createdAt: string;
+}
+
 export interface AuthUser {
   id: string;
-  name: string;
-  email: string;
   role: Role;
-  rollNumber?: string;
 }
 
 export interface DocumentMetadata {

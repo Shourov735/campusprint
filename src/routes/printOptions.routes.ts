@@ -1,7 +1,7 @@
 import { Router } from "express";
+import type { JsonServerClient } from "../db/jsonServerClient";
 import { authenticate, requireRoles } from "../middleware/auth";
 import { AppError } from "../middleware/errorHandler";
-import type { MemoryStore } from "../store/memoryStore";
 import type { PrintOption } from "../types/domain";
 import {
   createPrintOptionSchema,
@@ -10,14 +10,17 @@ import {
   replacePrintOptionSchema
 } from "../validators/printOption.schema";
 
-export function createPrintOptionsRouter(store: MemoryStore): Router {
+export function createPrintOptionsRouter(db: JsonServerClient): Router {
   const router = Router();
 
-  // GET /api/print-options — List print & binding options with filtering, sorting, and pagination
-  router.get("/", (req, res, next) => {
+  // All print-options endpoints require a valid JWT token
+  router.use(authenticate);
+
+  // GET /api/print-options — Available to all logged-in users (USER & ADMIN)
+  router.get("/", async (req, res, next) => {
     try {
       const query = listPrintOptionsQuerySchema.parse(req.query);
-      let items = Array.from(store.printOptions.values());
+      let items = await db.getAll<PrintOption>("printOptions");
 
       if (query.category) {
         items = items.filter((opt) => opt.category === query.category);
@@ -56,10 +59,10 @@ export function createPrintOptionsRouter(store: MemoryStore): Router {
     }
   });
 
-  // GET /api/print-options/:id — Get single print option details
-  router.get("/:id", (req, res, next) => {
+  // GET /api/print-options/:id — Available to all logged-in users (USER & ADMIN)
+  router.get("/:id", async (req, res, next) => {
     try {
-      const option = store.printOptions.get(req.params.id);
+      const option = await db.getById<PrintOption>("printOptions", req.params.id);
       if (!option) {
         throw new AppError(404, "PRINT_OPTION_NOT_FOUND", "Print option not found.");
       }
@@ -69,14 +72,13 @@ export function createPrintOptionsRouter(store: MemoryStore): Router {
     }
   });
 
-  // POST /api/print-options — Create a new print or binding option (Admin only)
-  router.post("/", authenticate, requireRoles("ADMIN"), (req, res, next) => {
+  // POST /api/print-options — Admin only
+  router.post("/", requireRoles("ADMIN"), async (req, res, next) => {
     try {
       const input = createPrintOptionSchema.parse(req.body);
+      const existingAll = await db.getAll<PrintOption>("printOptions");
 
-      const duplicate = Array.from(store.printOptions.values()).find(
-        (opt) => opt.code === input.code
-      );
+      const duplicate = existingAll.find((opt) => opt.code === input.code);
       if (duplicate) {
         throw new AppError(
           409,
@@ -87,7 +89,7 @@ export function createPrintOptionsRouter(store: MemoryStore): Router {
 
       const now = new Date().toISOString();
       const created: PrintOption = {
-        id: store.generateId("opt"),
+        id: db.generateId("opt"),
         code: input.code,
         name: input.name,
         category: input.category,
@@ -99,25 +101,24 @@ export function createPrintOptionsRouter(store: MemoryStore): Router {
         updatedAt: now
       };
 
-      store.printOptions.set(created.id, created);
-      res.status(201).json({ data: created });
+      const saved = await db.create<PrintOption>("printOptions", created);
+      res.status(201).json({ data: saved });
     } catch (err) {
       next(err);
     }
   });
 
-  // PUT /api/print-options/:id — Full replacement of a print option (Admin only)
-  router.put("/:id", authenticate, requireRoles("ADMIN"), (req, res, next) => {
+  // PUT /api/print-options/:id — Admin only
+  router.put("/:id", requireRoles("ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.printOptions.get(req.params.id);
+      const existing = await db.getById<PrintOption>("printOptions", req.params.id);
       if (!existing) {
         throw new AppError(404, "PRINT_OPTION_NOT_FOUND", "Print option not found.");
       }
 
       const input = replacePrintOptionSchema.parse(req.body);
-      const duplicate = Array.from(store.printOptions.values()).find(
-        (opt) => opt.code === input.code && opt.id !== existing.id
-      );
+      const allOptions = await db.getAll<PrintOption>("printOptions");
+      const duplicate = allOptions.find((opt) => opt.code === input.code && opt.id !== existing.id);
       if (duplicate) {
         throw new AppError(
           409,
@@ -139,24 +140,25 @@ export function createPrintOptionsRouter(store: MemoryStore): Router {
         updatedAt: new Date().toISOString()
       };
 
-      store.printOptions.set(updated.id, updated);
-      res.status(200).json({ data: updated });
+      const saved = await db.replace<PrintOption>("printOptions", existing.id, updated);
+      res.status(200).json({ data: saved });
     } catch (err) {
       next(err);
     }
   });
 
-  // PATCH /api/print-options/:id — Partial update of a print option (Admin only)
-  router.patch("/:id", authenticate, requireRoles("ADMIN"), (req, res, next) => {
+  // PATCH /api/print-options/:id — Admin only
+  router.patch("/:id", requireRoles("ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.printOptions.get(req.params.id);
+      const existing = await db.getById<PrintOption>("printOptions", req.params.id);
       if (!existing) {
         throw new AppError(404, "PRINT_OPTION_NOT_FOUND", "Print option not found.");
       }
 
       const input = patchPrintOptionSchema.parse(req.body);
       if (input.code) {
-        const duplicate = Array.from(store.printOptions.values()).find(
+        const allOptions = await db.getAll<PrintOption>("printOptions");
+        const duplicate = allOptions.find(
           (opt) => opt.code === input.code && opt.id !== existing.id
         );
         if (duplicate) {
@@ -174,22 +176,22 @@ export function createPrintOptionsRouter(store: MemoryStore): Router {
         updatedAt: new Date().toISOString()
       };
 
-      store.printOptions.set(updated.id, updated);
-      res.status(200).json({ data: updated });
+      const saved = await db.replace<PrintOption>("printOptions", existing.id, updated);
+      res.status(200).json({ data: saved });
     } catch (err) {
       next(err);
     }
   });
 
-  // DELETE /api/print-options/:id — Delete a print option (Admin only)
-  router.delete("/:id", authenticate, requireRoles("ADMIN"), (req, res, next) => {
+  // DELETE /api/print-options/:id — Admin only
+  router.delete("/:id", requireRoles("ADMIN"), async (req, res, next) => {
     try {
-      const existing = store.printOptions.get(req.params.id);
+      const existing = await db.getById<PrintOption>("printOptions", req.params.id);
       if (!existing) {
         throw new AppError(404, "PRINT_OPTION_NOT_FOUND", "Print option not found.");
       }
 
-      if (store.isOptionReferencedByActiveOrder(existing.id)) {
+      if (await db.isOptionReferencedByActiveOrder(existing.id)) {
         throw new AppError(
           409,
           "OPTION_IN_USE",
@@ -197,7 +199,7 @@ export function createPrintOptionsRouter(store: MemoryStore): Router {
         );
       }
 
-      store.printOptions.delete(existing.id);
+      await db.delete("printOptions", existing.id);
       res.status(204).send();
     } catch (err) {
       next(err);
