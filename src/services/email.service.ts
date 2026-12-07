@@ -11,6 +11,7 @@ export interface EmailSender {
 
 export function createEmailService(customTransporter?: Transporter): EmailSender {
   let cachedTransporter: Transporter | undefined = customTransporter;
+  let usingEthereal = false;
 
   async function getTransporter(): Promise<Transporter | null> {
     if (cachedTransporter) {
@@ -29,6 +30,7 @@ export function createEmailService(customTransporter?: Transporter): EmailSender
         secure: port === 465,
         auth: { user, pass }
       });
+      usingEthereal = false;
       return cachedTransporter;
     }
 
@@ -36,18 +38,27 @@ export function createEmailService(customTransporter?: Transporter): EmailSender
       return null;
     }
 
-    // Development fallback: Ethereal test inbox
-    const testAccount = await nodemailer.createTestAccount();
-    cachedTransporter = nodemailer.createTransport({
-      host: testAccount.smtp.host,
-      port: testAccount.smtp.port,
-      secure: testAccount.smtp.secure,
-      auth: {
-        user: testAccount.user,
-        pass: testAccount.pass
-      }
-    });
-    return cachedTransporter;
+    // Development fallback: Ethereal test inbox (does not deliver to real inboxes)
+    try {
+      const testAccount = await nodemailer.createTestAccount();
+      cachedTransporter = nodemailer.createTransport({
+        host: testAccount.smtp.host,
+        port: testAccount.smtp.port,
+        secure: testAccount.smtp.secure,
+        auth: {
+          user: testAccount.user,
+          pass: testAccount.pass
+        }
+      });
+      usingEthereal = true;
+      console.warn(
+        "[Email] SMTP_USER/SMTP_PASS not set in .env — using Ethereal test inbox (no real email delivered)."
+      );
+      return cachedTransporter;
+    } catch (err) {
+      console.warn("[Email] Ethereal unavailable, falling back to console OTP logging:", err);
+      return null;
+    }
   }
 
   return {
@@ -57,10 +68,20 @@ export function createEmailService(customTransporter?: Transporter): EmailSender
       expiryMinutes = 10
     ): Promise<EmailSendResult> {
       const transporter = await getTransporter();
-      const from = process.env.SMTP_FROM ?? "CampusPrint <no-reply@campusprint.local>";
+      const smtpUser = process.env.SMTP_USER?.trim();
+      const envFrom = process.env.SMTP_FROM?.trim();
+      const from =
+        envFrom && !(smtpUser && envFrom.includes("campusprint.local"))
+          ? envFrom
+          : smtpUser
+            ? `CampusPrint <${smtpUser}>`
+            : "CampusPrint <no-reply@campusprint.local>";
 
       if (!transporter) {
-        return { messageId: `test-otp-${Date.now()}` };
+        if (process.env.NODE_ENV !== "test") {
+          console.log(`[Email DEV Fallback] Password Reset OTP for ${to}: ${otp} (expires in ${expiryMinutes}m)`);
+        }
+        return { messageId: `dev-otp-${Date.now()}` };
       }
 
       const info = await transporter.sendMail({
@@ -88,8 +109,10 @@ export function createEmailService(customTransporter?: Transporter): EmailSender
       });
 
       const previewUrl = nodemailer.getTestMessageUrl(info);
-      if (previewUrl) {
+      if (usingEthereal && previewUrl) {
         console.log(`[Email] Ethereal preview URL for ${to}: ${previewUrl}`);
+      } else {
+        console.log(`[Email] Password reset OTP sent to ${to} (messageId: ${info.messageId})`);
       }
 
       return {
