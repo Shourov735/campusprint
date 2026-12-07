@@ -47,15 +47,33 @@ enum PaymentStatus {
 }
 
 model User {
-  id            String         @id @default(cuid())
-  name          String
-  email         String         @unique
-  rollNumber    String?
-  role          Role           @default(STUDENT)
-  createdAt     DateTime       @default(now())
-  orders        PrintOrder[]
-  documents     Document[]
-  notifications Notification[]
+  id             String         @id @default(cuid())
+  name           String
+  email          String         @unique
+  googleId       String?        @unique
+  passwordHash   String?
+  rollNumber     String?
+  role           Role           @default(STUDENT)
+  resetOtpHash   String?
+  resetOtpExpiry DateTime?
+  createdAt      DateTime       @default(now())
+  orders         PrintOrder[]
+  documents      Document[]
+  notifications  Notification[]
+  oauthTokens    OAuthToken[]
+}
+
+model OAuthToken {
+  id               String    @id @default(cuid())
+  accessToken      String    @unique
+  refreshToken     String    @unique
+  userId           String
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scope            String
+  expiresAt        DateTime
+  refreshExpiresAt DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
 }
 
 model Document {

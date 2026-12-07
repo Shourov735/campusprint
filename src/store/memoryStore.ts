@@ -1,5 +1,26 @@
-import { randomUUID } from "node:crypto";
-import type { AuthUser, PaymentRecord, PrintOption, PrintOrder } from "../types/domain";
+import { randomBytes, randomUUID } from "node:crypto";
+import bcrypt from "bcryptjs";
+import type {
+  AuthUser,
+  OAuthTokenRecord,
+  PaymentRecord,
+  PrintOption,
+  PrintOrder,
+  StoredUser
+} from "../types/domain";
+
+const DEFAULT_SEED_PASSWORD_HASH = bcrypt.hashSync("campusprint123", 10);
+
+export function toAuthUser(user: StoredUser): AuthUser {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    rollNumber: user.rollNumber,
+    googleId: user.googleId
+  };
+}
 
 export const SEED_USERS: Record<string, AuthUser> = {
   "student-1609": {
@@ -85,6 +106,9 @@ function createSeedOptions(): PrintOption[] {
 }
 
 export class MemoryStore {
+  public users = new Map<string, StoredUser>();
+  public oauthTokens = new Map<string, OAuthTokenRecord>();
+  public oauthRefreshIndex = new Map<string, string>();
   public printOptions = new Map<string, PrintOption>();
   public orders = new Map<string, PrintOrder>();
   public paymentsByKey = new Map<string, PaymentRecord>();
@@ -94,12 +118,118 @@ export class MemoryStore {
   }
 
   public reset(): void {
+    this.users.clear();
+    this.oauthTokens.clear();
+    this.oauthRefreshIndex.clear();
     this.printOptions.clear();
     this.orders.clear();
     this.paymentsByKey.clear();
 
+    const now = new Date("2026-11-01T09:00:00.000Z").toISOString();
+    for (const seed of Object.values(SEED_USERS)) {
+      this.users.set(seed.id, {
+        ...seed,
+        passwordHash: DEFAULT_SEED_PASSWORD_HASH,
+        createdAt: now
+      });
+    }
+
     for (const option of createSeedOptions()) {
       this.printOptions.set(option.id, { ...option });
+    }
+  }
+
+  public findUserById(id: string): StoredUser | undefined {
+    return this.users.get(id);
+  }
+
+  public findUserByEmail(email: string): StoredUser | undefined {
+    const normalized = email.trim().toLowerCase();
+    for (const user of this.users.values()) {
+      if (user.email.toLowerCase() === normalized) {
+        return user;
+      }
+    }
+    return undefined;
+  }
+
+  public findUserByGoogleId(googleId: string): StoredUser | undefined {
+    for (const user of this.users.values()) {
+      if (user.googleId === googleId) {
+        return user;
+      }
+    }
+    return undefined;
+  }
+
+  public createUser(user: StoredUser): StoredUser {
+    const normalized: StoredUser = { ...user, email: user.email.trim().toLowerCase() };
+    this.users.set(normalized.id, normalized);
+    return normalized;
+  }
+
+  public updateUser(id: string, patch: Partial<StoredUser>): StoredUser | undefined {
+    const existing = this.users.get(id);
+    if (!existing) {
+      return undefined;
+    }
+    const updated: StoredUser = { ...existing, ...patch };
+    this.users.set(id, updated);
+    return updated;
+  }
+
+  public issueOAuthTokens(
+    userId: string,
+    scope = "orders:read orders:write print-options:read",
+    accessTtlMs = 60 * 60 * 1000,
+    refreshTtlMs = 7 * 24 * 60 * 60 * 1000
+  ): OAuthTokenRecord {
+    const now = Date.now();
+    const record: OAuthTokenRecord = {
+      accessToken: randomBytes(32).toString("hex"),
+      refreshToken: randomBytes(32).toString("hex"),
+      userId,
+      scope,
+      expiresAt: now + accessTtlMs,
+      refreshExpiresAt: now + refreshTtlMs
+    };
+    this.oauthTokens.set(record.accessToken, record);
+    this.oauthRefreshIndex.set(record.refreshToken, record.accessToken);
+    return record;
+  }
+
+  public findOAuthTokenByAccess(accessToken: string): OAuthTokenRecord | undefined {
+    return this.oauthTokens.get(accessToken);
+  }
+
+  public findOAuthTokenByRefresh(refreshToken: string): OAuthTokenRecord | undefined {
+    const accessToken = this.oauthRefreshIndex.get(refreshToken);
+    if (!accessToken) {
+      return undefined;
+    }
+    return this.oauthTokens.get(accessToken);
+  }
+
+  public revokeOAuthToken(token: string): boolean {
+    const byAccess = this.oauthTokens.get(token);
+    if (byAccess) {
+      byAccess.revokedAt = Date.now();
+      return true;
+    }
+    const byRefresh = this.findOAuthTokenByRefresh(token);
+    if (byRefresh) {
+      byRefresh.revokedAt = Date.now();
+      return true;
+    }
+    return false;
+  }
+
+  public revokeAllUserTokens(userId: string): void {
+    const now = Date.now();
+    for (const record of this.oauthTokens.values()) {
+      if (record.userId === userId && !record.revokedAt) {
+        record.revokedAt = now;
+      }
     }
   }
 

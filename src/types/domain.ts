@@ -21,6 +21,24 @@ export interface AuthUser {
   email: string;
   role: Role;
   rollNumber?: string;
+  googleId?: string;
+}
+
+export interface StoredUser extends AuthUser {
+  passwordHash?: string;
+  resetOtpHash?: string;
+  resetOtpExpiry?: number;
+  createdAt: string;
+}
+
+export interface OAuthTokenRecord {
+  accessToken: string;
+  refreshToken: string;
+  userId: string;
+  scope: string;
+  expiresAt: number;
+  refreshExpiresAt: number;
+  revokedAt?: number;
 }
 
 export interface DocumentMetadata {
